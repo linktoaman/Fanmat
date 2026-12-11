@@ -3,9 +3,11 @@ import { createRoot } from 'react-dom/client';
 import { ErrorBoundary } from 'react-error-boundary';
 
 import App from './App.jsx';
+import { readThemePreference } from './components/themePreference.js';
 import './styles.css';
+import './pages/eventAccess.css';
 
-const initialDarkMode = window.matchMedia('(prefers-color-scheme: dark)').matches;
+const initialDarkMode = readThemePreference(window);
 
 function AppFallback({ resetErrorBoundary }) {
   return (
@@ -26,7 +28,7 @@ function AppFallback({ resetErrorBoundary }) {
 createRoot(document.getElementById('root')).render(
   <StrictMode>
     <ErrorBoundary FallbackComponent={AppFallback}>
-      <App initialDarkMode={initialDarkMode} />
+      <App initialDarkMode={initialDarkMode} pathname={window.location.pathname} />
     </ErrorBoundary>
   </StrictMode>,
 );

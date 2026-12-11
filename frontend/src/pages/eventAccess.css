@@ -1,0 +1,111 @@
+.event-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  padding-block-end: 0.55rem;
+}
+
+.event-nav a {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: var(--touch-target);
+  padding-inline: 0.65rem;
+  border-radius: 0.5rem;
+  color: var(--ink);
+  font-size: 0.875rem;
+  font-weight: 650;
+  text-decoration: none;
+}
+
+.event-nav a:hover, .event-nav a[aria-current="page"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.event-hero { position: relative; overflow: hidden; isolation: isolate; }
+.event-hero__copy { max-inline-size: 36rem; }
+
+.event-hero__arena {
+  position: absolute;
+  z-index: -1;
+  inset-inline-end: -2rem;
+  inset-block-end: -2rem;
+  inline-size: min(65%, 30rem);
+  color: var(--hero-muted);
+  opacity: 0.18;
+  pointer-events: none;
+}
+
+.event-workflows { margin-block-start: 1.75rem; }
+.event-workflows h2 { margin-block-end: 0.75rem; }
+
+.event-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.event-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  min-block-size: 8.25rem;
+  block-size: 100%;
+  gap: 1rem;
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.event-card:hover { border-color: var(--accent); background: var(--accent-soft); }
+
+.event-card__top, .event-card__label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  font-weight: 700;
+}
+
+.event-card__top { color: var(--accent); }
+
+.event-card__top svg {
+  box-sizing: content-box;
+  padding: 0.45rem;
+  border-radius: 0.5rem;
+  background: var(--accent-soft);
+}
+
+.guest-services {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem 1rem;
+  margin-block-start: 1rem;
+}
+
+.guest-services p { color: var(--muted); }
+.venue-help { white-space: pre-wrap; }
+
+.access-panel {
+  display: grid;
+  justify-items: start;
+  gap: 0.8rem;
+  max-inline-size: var(--reading-max);
+  margin-block-start: 1rem;
+}
+
+.access-panel p { margin-block-start: 0; }
+.access-panel a:not(.button) { color: var(--accent); }
+.access-panel a.button { text-decoration: none; }
+
+@media (min-width: 640px) {
+  .event-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (min-width: 1000px) {
+  .event-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}

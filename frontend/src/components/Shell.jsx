@@ -1,6 +1,7 @@
 import { HelpDialog, ThemeToggle } from './Controls.jsx';
 
-export default function Shell({ children, isDark, onThemeChange }) {
+export default function Shell({ children, isDark, onThemeChange, actions, activePath }) {
+  const links = actions ? [{ path: '/', label: 'Event Home' }, ...actions] : [];
   return (
     <div className="shell" data-theme={isDark ? 'dark' : 'light'}>
       <a className="skip-link" href="#main-content">Skip to main content</a>
@@ -12,15 +13,23 @@ export default function Shell({ children, isDark, onThemeChange }) {
           </span>
           <div className="header-controls">
             <ThemeToggle checked={isDark} onChange={onThemeChange} />
-            <HelpDialog title="FanMate help">
-              <p>Use the link in your invitation to access your event.</p>
-              <p>
-                If a connection check fails, check your internet connection and try again.
-                A successful check only confirms that the app can reach its API.
-              </p>
-            </HelpDialog>
+            {!actions && (
+              <HelpDialog title="FanMate help">
+                <p>Open your original invitation to request a sign-in link for your event.</p>
+                <p>If you can’t find your invitation or access has ended, contact the organizer.</p>
+              </HelpDialog>
+            )}
           </div>
         </div>
+        {links.length > 0 && (
+          <nav className="container event-nav" aria-label="Event navigation">
+            {links.map(({ path, label }) => (
+              <a key={path} href={path} aria-current={activePath === path ? 'page' : undefined}>
+                {label}
+              </a>
+            ))}
+          </nav>
+        )}
       </header>
       <main id="main-content" className="container shell__main" tabIndex={-1}>
         {children}
