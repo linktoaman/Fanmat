@@ -1,0 +1,26 @@
+{
+  "fixtures": {
+    "foundation-running-service": {
+      "service": "FanMate API",
+      "state": "running"
+    },
+    "foundation-health-exchange": {
+      "request": {
+        "method": "GET",
+        "path": "/api/health"
+      },
+      "expectedResponse": {
+        "statusCode": 200,
+        "body": {
+          "status": "ok"
+        }
+      }
+    }
+  },
+  "scenarios": {
+    "FAC-001": [
+      "foundation-running-service",
+      "foundation-health-exchange"
+    ]
+  }
+}
