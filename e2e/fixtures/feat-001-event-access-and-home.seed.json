@@ -1,0 +1,169 @@
+{
+  "isolation": {
+    "scope": "scenario",
+    "loadOnlyMappedFixtures": true,
+    "reset": ["database", "browser context", "email inbox", "staff identity adapter"]
+  },
+  "fixtures": {
+    "pilot-clock": {
+      "now": "2030-02-16T18:00:00Z",
+      "unix_seconds": 1897495200
+    },
+    "pilot-safety-enabled": {
+      "table": "access_event",
+      "row": {
+        "id": "northstar-winter-classic",
+        "name": "Northstar Winter Classic",
+        "venue": "Juniper Fieldhouse",
+        "help": "Visit the Guest Services desk by Gate 2 for event help.",
+        "active": true,
+        "access_expires_at": 1897513200,
+        "safety_companion_enabled": true
+      }
+    },
+    "pilot-safety-disabled": {
+      "table": "access_event",
+      "row": {
+        "id": "northstar-winter-classic",
+        "name": "Northstar Winter Classic",
+        "venue": "Juniper Fieldhouse",
+        "help": "Visit the Guest Services desk by Gate 2 for event help.",
+        "active": true,
+        "access_expires_at": 1897513200,
+        "safety_companion_enabled": false
+      }
+    },
+    "pilot-eligible-attendee": {
+      "table": "access_roster_member",
+      "row": {
+        "event_id": "northstar-winter-classic",
+        "id": "pilot-attendee",
+        "verified_email": "pilot.attendee@example.test",
+        "eligible": true
+      }
+    },
+    "pilot-attendee-invitation": {
+      "table": "access_invite",
+      "row": {
+        "credential_digest": "a5641a2b423312d614b0070d940b23c834ed566331f4ce5a0b8c8ce3a052be27",
+        "event_id": "northstar-winter-classic",
+        "roster_member_id": "pilot-attendee",
+        "expires_at": 1897509600,
+        "revoked_at": null,
+        "last_link_at": null
+      },
+      "browser_path": "/invite#invite_credential=synthetic-pilot-attendee-invitation",
+      "payload": {
+        "invite_credential": "synthetic-pilot-attendee-invitation",
+        "return_to": "/"
+      }
+    },
+    "pilot-revoked-invitation": {
+      "table": "access_invite",
+      "row": {
+        "credential_digest": "d669426b72aff275eac8e78b5409dd064994b241103299db9e55e229f336848f",
+        "event_id": "northstar-winter-classic",
+        "roster_member_id": "pilot-attendee",
+        "expires_at": 1897509600,
+        "revoked_at": 1897494000,
+        "last_link_at": null
+      },
+      "browser_path": "/invite#invite_credential=synthetic-pilot-revoked-invitation",
+      "payload": {
+        "invite_credential": "synthetic-pilot-revoked-invitation",
+        "return_to": "/"
+      }
+    },
+    "pilot-expired-sign-in-link": {
+      "table": "access_sign_in_link",
+      "row": {
+        "credential_digest": "80a84a71aacd966aa4f0aa449a333341c2585cf800559eb4b7977ce811d350e1",
+        "invite_digest": "a5641a2b423312d614b0070d940b23c834ed566331f4ce5a0b8c8ce3a052be27",
+        "recipient_digest": "eb177d9007f91f18f5eea60e66e4b9b52287e98368a5cb59e8fa5e6f28bf33ae",
+        "return_to": "/",
+        "expires_at": 1897495140,
+        "consumed_at": null
+      },
+      "browser_path": "/invite#token=synthetic-pilot-expired-sign-in-link",
+      "payload": {
+        "token": "synthetic-pilot-expired-sign-in-link"
+      }
+    },
+    "pilot-in-memory-email": {
+      "adapter": "EmailDelivery",
+      "delivery": "capture",
+      "initial_messages": [],
+      "settings": {
+        "access_public_origin": "http://127.0.0.1:5173"
+      }
+    },
+    "pilot-ticketing-identity": {
+      "adapter": "StaffIdentityAdapter",
+      "verified_identity": {
+        "issuer": "https://staff.example.test",
+        "subject": "northstar-ticketing-staff"
+      },
+      "event_id": "northstar-winter-classic"
+    },
+    "pilot-ticketing-assignment": {
+      "table": "access_staff_assignment",
+      "row": {
+        "event_id": "northstar-winter-classic",
+        "issuer": "https://staff.example.test",
+        "subject": "northstar-ticketing-staff",
+        "role": "ticketing"
+      }
+    }
+  },
+  "scenarios": {
+    "FAC-001": {
+      "An eligible guest opens the configured event home": [
+        "pilot-clock",
+        "pilot-safety-enabled",
+        "pilot-eligible-attendee",
+        "pilot-attendee-invitation",
+        "pilot-in-memory-email"
+      ]
+    },
+    "FAC-002": {
+      "An unavailable invitation offers access help": [
+        "pilot-clock",
+        "pilot-safety-enabled",
+        "pilot-eligible-attendee",
+        "pilot-revoked-invitation",
+        "pilot-in-memory-email"
+      ],
+      "An expired sign-in link offers a fresh start": [
+        "pilot-clock",
+        "pilot-safety-enabled",
+        "pilot-eligible-attendee",
+        "pilot-attendee-invitation",
+        "pilot-expired-sign-in-link"
+      ]
+    },
+    "FAC-003": {
+      "Safety Companion appears when enabled for the event": [
+        "pilot-clock",
+        "pilot-safety-enabled",
+        "pilot-eligible-attendee",
+        "pilot-attendee-invitation",
+        "pilot-in-memory-email"
+      ],
+      "The five core journeys remain when Safety Companion is disabled": [
+        "pilot-clock",
+        "pilot-safety-disabled",
+        "pilot-eligible-attendee",
+        "pilot-attendee-invitation",
+        "pilot-in-memory-email"
+      ]
+    },
+    "FAC-004": {
+      "Signed-in ticketing staff see their assigned work queue": [
+        "pilot-clock",
+        "pilot-safety-enabled",
+        "pilot-ticketing-identity",
+        "pilot-ticketing-assignment"
+      ]
+    }
+  }
+}
