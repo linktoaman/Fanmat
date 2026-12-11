@@ -20,11 +20,13 @@ async def test_health_returns_ok() -> None:
     )
     application = create_app(settings)
     transport = httpx.ASGITransport(app=application)
-    async with application.router.lifespan_context(application):
-        async with httpx.AsyncClient(
+    async with (
+        application.router.lifespan_context(application),
+        httpx.AsyncClient(
             transport=transport, base_url="http://testserver"
-        ) as client:
-            response = await client.get("/api/health")
+        ) as client,
+    ):
+        response = await client.get("/api/health")
 
     if response.status_code != HTTPStatus.OK:
         pytest.fail(f"Expected HTTP 200, got {response.status_code}")
