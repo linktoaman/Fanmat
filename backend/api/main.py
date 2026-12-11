@@ -5,7 +5,9 @@ from contextlib import asynccontextmanager
 from http import HTTPStatus
 from typing import Literal
 
+from backend.api.access import router as access_router
 from backend.api.db import Database
+from backend.api.email_adapter import EmailDelivery
 from backend.api.settings import Settings
 from fastapi import APIRouter, FastAPI
 from pydantic import BaseModel
@@ -32,7 +34,11 @@ async def health() -> HealthResponse:
     return HealthResponse(status="ok")
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+def create_app(
+    settings: Settings | None = None,
+    *,
+    email_delivery: EmailDelivery | None = None,
+) -> FastAPI:
     """Construct the app with environment settings or a test override."""
     config = settings if settings is not None else Settings()
 
@@ -52,7 +58,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         openapi_url="/openapi.json" if config.expose_api_docs else None,
         lifespan=lifespan,
     )
+    application.state.settings = config
+    application.state.email_delivery = email_delivery
     application.include_router(api_router)
+    application.include_router(access_router)
     return application
 
 
