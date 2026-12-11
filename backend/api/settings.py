@@ -4,7 +4,7 @@ import logging
 from pathlib import Path
 from typing import Literal
 
-from pydantic import SecretStr
+from pydantic import AnyHttpUrl, Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import URL, make_url
 
@@ -23,6 +23,26 @@ class Settings(BaseSettings):
     expose_api_docs: bool = False
     database_url: SecretStr | None = None
     test_database_url: SecretStr | None = None
+    access_public_origin: AnyHttpUrl | None = None
+    access_link_ttl_seconds: int = Field(default=600, ge=1, le=3600)
+    access_session_ttl_seconds: int = Field(default=3600, ge=1, le=86400)
+    access_link_cooldown_seconds: int = Field(default=30, ge=1, le=600)
+
+    @field_validator("access_public_origin")
+    @classmethod
+    def validate_access_origin(
+        cls, origin: AnyHttpUrl | None
+    ) -> AnyHttpUrl | None:
+        """Require an origin rather than a URL with user or route data."""
+        if origin is not None and (
+            origin.path not in (None, "/")
+            or origin.query is not None
+            or origin.fragment is not None
+            or origin.username is not None
+            or origin.password is not None
+        ):
+            raise ValueError("ACCESS_PUBLIC_ORIGIN must be an HTTP origin.")
+        return origin
 
     def connection_url(self) -> URL:
         """Resolve an async database URL without sharing the test target."""
