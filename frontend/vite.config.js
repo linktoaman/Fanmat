@@ -7,7 +7,9 @@ export default defineConfig(({ mode }) => {
   return {
     plugins: [react()],
     server: {
-      proxy: { '^/api(?:/|$)': API_PROXY_TARGET },
+      proxy: {
+        '^/api(?:/|$)': { target: API_PROXY_TARGET, changeOrigin: false },
+      },
     },
   };
 });
