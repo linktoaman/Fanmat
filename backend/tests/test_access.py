@@ -1,5 +1,6 @@
 """Exercise the event access API without an external provider."""
 
+import logging
 from asyncio import gather
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
@@ -20,7 +21,11 @@ from backend.api.access import (
     establish_staff_session,
 )
 from backend.api.db import Database
-from backend.api.email_adapter import DeliveryMessage, EmailDelivery
+from backend.api.email_adapter import (
+    DeliveryMessage,
+    EmailDelivery,
+    PermanentDeliveryError,
+)
 from backend.api.main import create_app
 from backend.api.settings import BACKEND_ROOT, Settings
 from fastapi import Request, Response
@@ -39,10 +44,15 @@ class Mailbox:
     """Capture provider delivery requests in memory."""
 
     messages: list[DeliveryMessage] = field(default_factory=list, repr=False)
+    reject_delivery: bool = False
 
     async def send(self, message: DeliveryMessage) -> None:
         """Record only what the configured adapter would have sent."""
         self.messages.append(message)
+        if self.reject_delivery:
+            raise PermanentDeliveryError(
+                f"Rejected {message.recipient}: {message.url}"
+            )
 
 
 @dataclass
@@ -66,16 +76,22 @@ class AccessFixture:
     adapter: IdentityAdapter
     invite: str = field(repr=False)
 
-    async def request_token(self, route: str) -> str:
-        """Get a link token via the test adapter, not the HTTP response."""
-        response = await self.client.post(
+    async def initiate(self, route: str) -> httpx.Response:
+        """Request a sign-in link for the fixture invitation."""
+        return await self.client.post(
             LINK_API,
             json={
                 "invite_credential": self.invite,
                 "return_to": route,
             },
         )
+
+    async def request_token(self, route: str) -> str:
+        """Get a new link token from the test adapter."""
+        deliveries = len(self.mailbox.messages)
+        response = await self.initiate(route)
         checks.assertEqual(response.status_code, HTTPStatus.ACCEPTED)
+        checks.assertEqual(len(self.mailbox.messages), deliveries + 1)
         message = self.mailbox.messages[-1]
         checks.assertEqual(message.recipient, VERIFIED_EMAIL)
         link = urlsplit(message.url)
@@ -149,13 +165,23 @@ async def access(tmp_path: Path) -> AsyncIterator[AccessFixture]:
         yield AccessFixture(client, database, mailbox, adapter, invite)
 
 
+async def _clear_link_cooldown(access: AccessFixture) -> None:
+    async with access.database.transaction() as session:
+        await session.execute(
+            text("""
+                UPDATE access_invite SET last_link_at = NULL
+                WHERE credential_digest = :digest
+            """), {"digest": credential_digest(access.invite)},
+        )
+
+
 @pytest.mark.asyncio
 async def test_link_establishes_only_one_event_session(
     access: AccessFixture,
 ) -> None:
     """Check event access, atomic redemption and current eligibility.
 
-    Run ed688f5048da4ab48e5cad5e16346175, TASK-001, AC-001.
+    Run ed688f5048da4ab48e5cad5e16346175, TASK-003, AC-003.
     """
     unauthenticated = await access.client.get(EVENT_API)
     checks.assertEqual(unauthenticated.status_code, HTTPStatus.UNAUTHORIZED)
@@ -188,6 +214,14 @@ async def test_link_establishes_only_one_event_session(
         checks.assertTrue(flag in cookie, f"Missing cookie flag: {flag}")
     replay = next(item for item in redemptions if not item.is_success)
     checks.assertNotIn("set-cookie", replay.headers)
+    checks.assertEqual(replay.json(), {
+        "status": "restart_required", "restart_to": "/invite",
+    })
+    async with access.database.connection() as connection:
+        result = await connection.execute(text("""
+            SELECT count(*) FROM access_session
+        """))
+        checks.assertEqual(result.scalar_one(), 1)
 
     event = await access.client.get(EVENT_API)
     checks.assertEqual(event.status_code, HTTPStatus.OK)
@@ -213,12 +247,12 @@ async def test_link_establishes_only_one_event_session(
 
 
 @pytest.mark.asyncio
-async def test_expired_link_offers_restart_without_session(
+async def test_expired_link_can_be_replaced_from_original_invitation(
     access: AccessFixture,
 ) -> None:
-    """Check an expired credential returns recovery and sets no cookie.
+    """Check expiry is recoverable and a fresh link honors live flags.
 
-    Run ed688f5048da4ab48e5cad5e16346175, TASK-001, AC-001.
+    Run ed688f5048da4ab48e5cad5e16346175, TASK-003, AC-003.
     """
     token = await access.request_token("/")
     async with access.database.transaction() as session:
@@ -238,6 +272,108 @@ async def test_expired_link_offers_restart_without_session(
     checks.assertEqual(event.status_code, HTTPStatus.UNAUTHORIZED)
 
 
+    await _clear_link_cooldown(access)
+    replacement = await access.request_token("/safety-companion")
+    checks.assertNotEqual(replacement, token)
+    async with access.database.transaction() as session:
+        await session.execute(text("""
+            UPDATE access_event SET safety_companion_enabled = TRUE
+            WHERE id = 'pilot'
+        """))
+    signed_in = await access.client.post(
+        REDEEM_API, json={"token": replacement}
+    )
+    checks.assertEqual(signed_in.status_code, HTTPStatus.OK)
+    checks.assertEqual(signed_in.json()["return_to"], "/safety-companion")
+    event = await access.client.get(EVENT_API)
+    checks.assertEqual(event.status_code, HTTPStatus.OK)
+    checks.assertIs(event.json()["safety_companion_enabled"], True)
+    checks.assertIn(
+        {"id": "safety_companion", "path": "/safety-companion"},
+        event.json()["actions"],
+    )
+
+
+@pytest.mark.asyncio
+async def test_revoked_invitation_blocks_pending_and_existing_access(
+    access: AccessFixture,
+) -> None:
+    """Check an invitation revocation closes pending and active access.
+
+    Run ed688f5048da4ab48e5cad5e16346175, TASK-003, AC-003.
+    """
+    token = await access.request_token("/")
+    signed_in = await access.client.post(REDEEM_API, json={"token": token})
+    checks.assertEqual(signed_in.status_code, HTTPStatus.OK)
+    checks.assertEqual(
+        (await access.client.get(EVENT_API)).status_code, HTTPStatus.OK
+    )
+    await _clear_link_cooldown(access)
+    pending_token = await access.request_token("/")
+    async with access.database.transaction() as session:
+        await session.execute(
+            text("""
+                UPDATE access_invite
+                SET revoked_at = :now, last_link_at = NULL
+                WHERE credential_digest = :digest
+            """),
+            {"now": int(time()), "digest": credential_digest(access.invite)},
+        )
+    denied = await access.client.post(
+        REDEEM_API, json={"token": pending_token}
+    )
+    checks.assertEqual(denied.status_code, HTTPStatus.GONE)
+    checks.assertEqual(denied.json()["restart_to"], "/invite")
+    checks.assertNotIn("set-cookie", denied.headers)
+    checks.assertEqual(
+        (await access.client.get(EVENT_API)).status_code,
+        HTTPStatus.UNAUTHORIZED,
+    )
+    revoked = await access.initiate("/")
+    unknown = await access.client.post(
+        LINK_API, json={"invite_credential": token_urlsafe(32)}
+    )
+    checks.assertEqual(revoked.status_code, HTTPStatus.ACCEPTED)
+    checks.assertEqual(revoked.status_code, unknown.status_code)
+    checks.assertEqual(revoked.json(), unknown.json())
+    checks.assertEqual(len(access.mailbox.messages), 2)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reject_delivery", [False, True])
+async def test_link_initiation_and_delivery_telemetry_are_sanitized(
+    access: AccessFixture, caplog: pytest.LogCaptureFixture,
+    reject_delivery: bool,
+) -> None:
+    """Check acknowledgments are generic and logs contain no secrets.
+
+    Run ed688f5048da4ab48e5cad5e16346175, TASK-003, AC-003.
+    """
+    access.mailbox.reject_delivery = reject_delivery
+    with caplog.at_level(logging.INFO):
+        valid = await access.initiate("/")
+        unknown = await access.client.post(
+            LINK_API, json={"invite_credential": token_urlsafe(32)}
+        )
+    checks.assertEqual(valid.status_code, HTTPStatus.ACCEPTED)
+    checks.assertEqual(valid.status_code, unknown.status_code)
+    checks.assertEqual(valid.json(), unknown.json())
+    checks.assertEqual(len(access.mailbox.messages), 1)
+    message = access.mailbox.messages[0]
+    outcome = "Email not accepted" if reject_delivery else "Email accepted"
+    telemetry = [
+        record.getMessage() for record in caplog.records
+        if record.name == "backend.api.email_adapter"
+    ]
+    checks.assertEqual(telemetry, [f"{outcome}; id={message.correlation_id}"])
+    observed = f"{valid.text}\n{caplog.text}"
+    for private_value in (
+        access.invite, message.recipient, message.url,
+        parse_qs(urlsplit(message.url).fragment)["token"][0],
+    ):
+        checks.assertFalse(private_value in observed, "Private data leaked")
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("route", ["//elsewhere.test", "/safety-companion"])
 async def test_return_requires_local_enabled_action(
@@ -245,7 +381,7 @@ async def test_return_requires_local_enabled_action(
 ) -> None:
     """Check redemption sends unsafe or disabled routes to event home.
 
-    Run ed688f5048da4ab48e5cad5e16346175, TASK-001, AC-001.
+    Run ed688f5048da4ab48e5cad5e16346175, TASK-003, AC-003.
     """
     token = await access.request_token(route)
     response = await access.client.post(REDEEM_API, json={"token": token})
@@ -259,7 +395,7 @@ async def test_event_reads_live_verified_staff_roles(
 ) -> None:
     """Check staff sessions fetch only currently assigned event actions.
 
-    Run ed688f5048da4ab48e5cad5e16346175, TASK-001, AC-001.
+    Run ed688f5048da4ab48e5cad5e16346175, TASK-003, AC-003.
     """
     callback = "/_fixture/staff/callback"
     denied = await access.client.post(callback, json={"role": "ticketing"})
@@ -274,9 +410,15 @@ async def test_event_reads_live_verified_staff_roles(
                     ('pilot', :issuer, :subject, 'safety_desk'),
                     ('pilot', :issuer, :subject, 'ticketing'),
                     ('other', :issuer, :subject, 'notice_publisher'),
+                    ('other', :issuer, 'other-only', 'notice_publisher'),
                     ('pilot', :issuer, 'different-staff', 'lost_and_found')
             """), {"issuer": issuer, "subject": subject},
         )
+    access.adapter.identity = VerifiedStaffIdentity(issuer, "other-only")
+    denied = await access.client.post(callback)
+    checks.assertEqual(denied.status_code, HTTPStatus.FORBIDDEN)
+    checks.assertNotIn("set-cookie", denied.headers)
+    access.adapter.identity = VerifiedStaffIdentity(issuer, subject)
     checks.assertTrue((await access.client.post(callback)).is_success)
     initial = await access.client.get(EVENT_API)
     checks.assertEqual(initial.json()["roles"], ["ticketing"])
